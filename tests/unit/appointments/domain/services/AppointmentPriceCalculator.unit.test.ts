@@ -1,4 +1,4 @@
-import { AppointmentPriceCalculator } from '../../../../../src/modules/payments/domain/services/AppointmentPriceCalculator';
+import { AppointmentPriceCalculator } from '../../../../../src/modules/appointments/domain/services/AppointmentPriceCalculator';
 import { Service } from '../../../../../src/modules/services/domain/entities/Service';
 import { StylistService } from '../../../../../src/modules/services/domain/entities/StylistService';
 

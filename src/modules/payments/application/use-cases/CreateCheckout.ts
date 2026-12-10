@@ -3,7 +3,7 @@ import { centsToAmount } from '../../../../shared/utils/money';
 import { Payment, PaymentProviderEnum } from '../../domain/entities/Payment';
 import { IGatewayAwarePaymentRepository } from '../../domain/repositories/IPaymentGatewayLookup';
 import { IPaymentGateway } from '../../domain/gateways/IPaymentGateway';
-import { AppointmentPriceCalculator } from '../../domain/services/AppointmentPriceCalculator';
+import { AppointmentPriceCalculator } from '../../../appointments/domain/services/AppointmentPriceCalculator';
 import { Appointment } from '../../../appointments/domain/entities/Appointment';
 import { IAppointmentRepository } from '../../../appointments/domain/repositories/IAppointmentRepository';
 import { IAppointmentStatusRepository } from '../../../appointments/domain/repositories/IAppointmentStatusRepository';

@@ -2,12 +2,12 @@ import { Service } from '../../../services/domain/entities/Service';
 import { StylistService } from '../../../services/domain/entities/StylistService';
 
 /**
- * Servicio de dominio que calcula lo que se cobra por una cita
- * @description El monto sale de los servicios incluidos en la cita, nunca de
- * un valor que mande quien paga. Cada servicio se cobra al precio que tiene
- * configurado el estilista de la cita, si lo tiene, y si no al precio base del
- * servicio. Se usa la asignación del estilista aunque hoy haya dejado de
- * ofrecer el servicio: la cita ya se reservó con él.
+ * Servicio de dominio que calcula el precio de los servicios de una cita
+ * @description Cada servicio vale el precio que tiene configurado el estilista
+ * de la cita, si lo tiene, y si no el precio base del servicio. La regla es solo
+ * de precio: usa la asignación del estilista aunque haya dejado de ofrecer el
+ * servicio, y si el estilista puede atender la cita lo validan los casos de uso
+ * que la crean o la modifican.
  */
 export class AppointmentPriceCalculator {
   /**
