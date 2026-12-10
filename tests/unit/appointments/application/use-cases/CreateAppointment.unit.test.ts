@@ -10,6 +10,7 @@ import { Appointment } from '../../../../../src/modules/appointments/domain/enti
 import { AppointmentStatus } from '../../../../../src/modules/appointments/domain/entities/AppointmentStatus';
 import { Schedule } from '../../../../../src/modules/appointments/domain/entities/Schedule';
 import { Service } from '../../../../../src/modules/services/domain/entities/Service';
+import { StylistService } from '../../../../../src/modules/services/domain/entities/StylistService';
 import { CreateAppointmentDto } from '../../../../../src/modules/appointments/application/dto/request/CreateAppointmentDto';
 import { ValidationError } from '../../../../../src/shared/exceptions/ValidationError';
 import { NotFoundError } from '../../../../../src/shared/exceptions/NotFoundError';
@@ -174,18 +175,11 @@ describe('CreateAppointment Use Case', () => {
     const pendingStatus = createMockAppointmentStatus('Pendiente');
     const service = createMockService(validServiceId1, 60);
     const schedule = createMockSchedule('MONDAY');
-    const stylistService = {
-      stylistId: validStylistId,
-      serviceId: validServiceId1,
-      isOffering: true,
-      customPrice: null,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
+    const stylistService = new StylistService(validStylistId, validServiceId1, null, true);
 
     mockAppointmentStatusRepository.findByName.mockResolvedValue(pendingStatus);
     mockServiceRepository.findById.mockResolvedValue(service);
-    mockStylistServiceRepository.findByStylistAndService.mockResolvedValue(stylistService as any);
+    mockStylistServiceRepository.findByStylistAndService.mockResolvedValue(stylistService);
     mockScheduleRepository.findAll.mockResolvedValue([schedule]);
     mockAppointmentRepository.findConflictingAppointments.mockResolvedValue([]);
     mockAppointmentRepository.findByClientAndDateRange.mockResolvedValue([]);
