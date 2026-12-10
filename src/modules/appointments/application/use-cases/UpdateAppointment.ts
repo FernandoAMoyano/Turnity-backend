@@ -66,6 +66,8 @@ export class UpdateAppointment {
     await this.validateUpdateRules(appointment, updateDto);
 
     // 5. Aplicar cambios paso a paso con validaciones
+    const previousStylistId = appointment.stylistId;
+
     if (updateDto.dateTime) {
       await this.updateDateTime(appointment, updateDto.dateTime);
     }
@@ -80,6 +82,9 @@ export class UpdateAppointment {
 
     if (updateDto.serviceIds !== undefined) {
       await this.updateServices(appointment, updateDto.serviceIds);
+    } else if (appointment.stylistId && appointment.stylistId !== previousStylistId) {
+      // Si cambió el estilista y los servicios se mantienen, el nuevo estilista tiene que ofrecerlos
+      await this.validateStylistOffersServices(appointment.stylistId, appointment.serviceIds);
     }
 
     // 6. Si cambió la fecha/hora o la duración, revalidar horario efectivo (día cerrado / fuera de horario laboral)
@@ -330,24 +335,39 @@ export class UpdateAppointment {
 
     // Verificar que el estilista (final, ya aplicado el posible cambio) ofrezca los servicios seleccionados
     if (appointment.stylistId) {
-      for (const serviceId of newServiceIds) {
-        const assignment = await this.stylistServiceRepository.findByStylistAndService(
-          appointment.stylistId,
-          serviceId,
-        );
-        if (!assignment) {
-          throw new BusinessRuleError('Stylist does not offer one of the selected services');
-        }
-        if (!assignment.isOffering) {
-          throw new BusinessRuleError('Stylist is not currently offering one of the selected services');
-        }
-      }
+      await this.validateStylistOffersServices(appointment.stylistId, newServiceIds);
     }
 
     // Limpiar servicios actuales y agregar nuevos
     appointment.serviceIds = [];
     for (const serviceId of newServiceIds) {
       appointment.addService(serviceId);
+    }
+  }
+
+  /**
+   * Valida que el estilista tenga asignado cada servicio y lo esté ofreciendo
+   * @param stylistId - User.id del estilista
+   * @param serviceIds - IDs de los servicios a validar
+   * @throws BusinessRuleError si el estilista no tiene asignado alguno de los servicios o no lo está ofreciendo
+   */
+  private async validateStylistOffersServices(
+    stylistId: string,
+    serviceIds: string[],
+  ): Promise<void> {
+    for (const serviceId of serviceIds) {
+      const assignment = await this.stylistServiceRepository.findByStylistAndService(
+        stylistId,
+        serviceId,
+      );
+      if (!assignment) {
+        throw new BusinessRuleError('Stylist does not offer one of the selected services');
+      }
+      if (!assignment.isOffering) {
+        throw new BusinessRuleError(
+          'Stylist is not currently offering one of the selected services',
+        );
+      }
     }
   }
 
