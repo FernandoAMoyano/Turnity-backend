@@ -1,7 +1,22 @@
 import { generateUuid } from '../../../../shared/utils/uuid';
 import { ValidationError } from '../../../../shared/exceptions/ValidationError';
 
+/**
+ * Servicio de una cita con el precio que se guardó para él
+ */
+export interface AppointmentServiceLine {
+  serviceId: string;
+  /** Precio en centavos, la misma unidad que el precio de los servicios */
+  price: number;
+}
+
 export class Appointment {
+  /** Precio guardado de cada servicio de la cita, en centavos */
+  private servicePrices: Map<string, number>;
+
+  /** Indica si los servicios de la cita cambiaron desde que se creó o cargó la instancia */
+  private servicesChanged = false;
+
   constructor(
     public id: string,
     public dateTime: Date,
@@ -18,7 +33,9 @@ export class Appointment {
     public cancellationReason?: string,
     public cancelledBy?: string,
     public confirmationNotes?: string,
+    servicePrices: Record<string, number> = {},
   ) {
+    this.servicePrices = new Map(Object.entries(servicePrices));
     this.validate();
   }
 
@@ -32,6 +49,7 @@ export class Appointment {
    * @param statusId - ID del estado inicial de la cita
    * @param stylistId - ID del estilista asignado (opcional)
    * @param serviceIds - Lista de IDs de servicios incluidos
+   * @param servicePrices - Precio de cada servicio en centavos, guardado al reservar (opcional)
    * @returns Nueva instancia de Appointment
    * @throws ValidationError si algún dato es inválido
    */
@@ -44,6 +62,7 @@ export class Appointment {
     statusId: string,
     stylistId?: string,
     serviceIds: string[] = [],
+    servicePrices: Record<string, number> = {},
   ): Appointment {
     const appointment = new Appointment(
       generateUuid(),
@@ -56,6 +75,12 @@ export class Appointment {
       stylistId,
       undefined,
       serviceIds,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      servicePrices,
     );
     appointment.validateDateNotInPast();
     return appointment;
@@ -75,6 +100,7 @@ export class Appointment {
    * @param serviceIds - Lista de servicios
    * @param createdAt - Fecha de creación (opcional)
    * @param updatedAt - Fecha de última actualización (opcional)
+   * @param servicePrices - Precio guardado de cada servicio en centavos (opcional)
    * @returns Instancia de Appointment desde persistencia
    */
   static fromPersistence(
@@ -93,6 +119,7 @@ export class Appointment {
     cancellationReason?: string,
     cancelledBy?: string,
     confirmationNotes?: string,
+    servicePrices: Record<string, number> = {},
   ): Appointment {
     return new Appointment(
       id,
@@ -110,6 +137,7 @@ export class Appointment {
       cancellationReason,
       cancelledBy,
       confirmationNotes,
+      servicePrices,
     );
   }
 
@@ -121,6 +149,7 @@ export class Appointment {
     this.validateDateTime();
     this.validateDuration();
     this.validateRequiredFields();
+    this.validateServicePrices();
   }
 
   /**
@@ -186,6 +215,30 @@ export class Appointment {
     }
   }
 
+  /**
+   * Valida que cada precio guardado corresponda a un servicio de la cita
+   * @throws ValidationError si un precio no corresponde a un servicio de la cita o es inválido
+   */
+  private validateServicePrices(): void {
+    for (const [serviceId, price] of this.servicePrices) {
+      if (!this.serviceIds.includes(serviceId)) {
+        throw new ValidationError('Service price does not belong to a service of this appointment');
+      }
+      this.validateServicePrice(price);
+    }
+  }
+
+  /**
+   * Valida que un precio sea una cantidad entera de centavos, cero o mayor
+   * @param price - Precio en centavos
+   * @throws ValidationError si el precio es negativo o no es entero
+   */
+  private validateServicePrice(price: number): void {
+    if (!Number.isInteger(price) || price < 0) {
+      throw new ValidationError('Service price must be a non-negative integer amount of cents');
+    }
+  }
+
   // Métodos lógicos de negocios
 
   /**
@@ -234,11 +287,12 @@ export class Appointment {
     }
 
     this.serviceIds.push(serviceId);
+    this.servicesChanged = true;
     this.updatedAt = new Date();
   }
 
   /**
-   * Remueve un servicio de la lista de servicios de la cita
+   * Remueve un servicio de la lista de servicios de la cita, junto con su precio guardado
    * @param serviceId - ID del servicio a remover
    * @throws ValidationError si el servicio no está en la cita
    */
@@ -249,6 +303,37 @@ export class Appointment {
     }
 
     this.serviceIds.splice(index, 1);
+    this.servicePrices.delete(serviceId);
+    this.servicesChanged = true;
+    this.updatedAt = new Date();
+  }
+
+  /**
+   * Reemplaza los servicios de la cita junto con el precio de cada uno
+   * @param lines - Servicios con el precio en centavos que se guarda para cada uno
+   * @throws ValidationError si falta un ID de servicio, un servicio está repetido o un
+   * precio es inválido. En ese caso la cita no cambia.
+   */
+  setServices(lines: AppointmentServiceLine[]): void {
+    const serviceIds: string[] = [];
+    const servicePrices = new Map<string, number>();
+
+    for (const { serviceId, price } of lines) {
+      if (!serviceId || serviceId.trim().length === 0) {
+        throw new ValidationError('Service ID is required');
+      }
+      if (servicePrices.has(serviceId)) {
+        throw new ValidationError('Service is already added to this appointment');
+      }
+      this.validateServicePrice(price);
+
+      serviceIds.push(serviceId);
+      servicePrices.set(serviceId, price);
+    }
+
+    this.serviceIds = serviceIds;
+    this.servicePrices = servicePrices;
+    this.servicesChanged = true;
     this.updatedAt = new Date();
   }
 
@@ -278,6 +363,49 @@ export class Appointment {
   }
 
   // Métodos de consulta
+
+  /**
+   * Obtiene el precio guardado de un servicio de la cita
+   * @param serviceId - ID del servicio
+   * @returns El precio en centavos, o undefined si el servicio no tiene un precio guardado
+   */
+  getServicePrice(serviceId: string): number | undefined {
+    return this.servicePrices.get(serviceId);
+  }
+
+  /**
+   * Obtiene los servicios de la cita con su precio guardado
+   * @returns Un elemento por servicio, en el orden de serviceIds
+   * @throws Error si a algún servicio le falta el precio: una cita guardada tiene el
+   * precio de cada uno de sus servicios, así que la falta es un error de programación
+   */
+  getServiceLines(): AppointmentServiceLine[] {
+    return this.serviceIds.map((serviceId) => {
+      const price = this.servicePrices.get(serviceId);
+      if (price === undefined) {
+        throw new Error(`Appointment ${this.id} has no stored price for service ${serviceId}`);
+      }
+      return { serviceId, price };
+    });
+  }
+
+  /**
+   * Calcula el total de la cita con los precios guardados
+   * @returns El total en centavos
+   * @throws Error si a algún servicio le falta el precio
+   */
+  getBookedTotalInCents(): number {
+    return this.getServiceLines().reduce((total, line) => total + line.price, 0);
+  }
+
+  /**
+   * Indica si los servicios de la cita o sus precios cambiaron desde que se creó o
+   * cargó la instancia
+   * @returns true si se agregó, quitó o reemplazó algún servicio
+   */
+  haveServicesChanged(): boolean {
+    return this.servicesChanged;
+  }
 
   /**
    * Verifica si la cita está confirmada
