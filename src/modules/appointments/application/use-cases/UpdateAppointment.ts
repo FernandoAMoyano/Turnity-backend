@@ -1,8 +1,11 @@
-import { Appointment } from '../../domain/entities/Appointment';
+import { Appointment, AppointmentServiceLine } from '../../domain/entities/Appointment';
 import { IAppointmentRepository } from '../../domain/repositories/IAppointmentRepository';
 import { IAppointmentStatusRepository } from '../../domain/repositories/IAppointmentStatusRepository';
 import { IServiceRepository } from '../../../services/domain/repositories/IServiceRepository';
 import { IStylistServiceRepository } from '../../../services/domain/repositories/IStylistServiceRepository';
+import { Service } from '../../../services/domain/entities/Service';
+import { StylistService } from '../../../services/domain/entities/StylistService';
+import { AppointmentPriceCalculator } from '../../domain/services/AppointmentPriceCalculator';
 import { UserRoleValidationService } from '../../../auth/domain/services/UserRoleValidationService';
 import { RoleName } from '@prisma/client';
 import { AppointmentDto } from '../dto/response/AppointmentDto';
@@ -80,11 +83,10 @@ export class UpdateAppointment {
       await this.updateStylist(appointment, updateDto.stylistId);
     }
 
-    if (updateDto.serviceIds !== undefined) {
-      await this.updateServices(appointment, updateDto.serviceIds);
-    } else if (appointment.stylistId && appointment.stylistId !== previousStylistId) {
-      // Si cambió el estilista y los servicios se mantienen, el nuevo estilista tiene que ofrecerlos
-      await this.validateStylistOffersServices(appointment.stylistId, appointment.serviceIds);
+    const stylistChanged = appointment.stylistId !== previousStylistId;
+
+    if (updateDto.serviceIds !== undefined || stylistChanged) {
+      await this.updateServiceLines(appointment, updateDto.serviceIds, stylistChanged);
     }
 
     // 6. Si cambió la fecha/hora o la duración, revalidar horario efectivo (día cerrado / fuera de horario laboral)
@@ -192,6 +194,10 @@ export class UpdateAppointment {
         } catch {
           throw new ValidationError('All service IDs must be valid UUIDs');
         }
+      }
+
+      if (new Set(updateDto.serviceIds).size !== updateDto.serviceIds.length) {
+        throw new ValidationError('Service IDs must not contain duplicates');
       }
     }
 
@@ -317,44 +323,83 @@ export class UpdateAppointment {
   }
 
   /**
-   * Actualiza los servicios de la cita
-   * Revalida que cada servicio esté activo y, si hay estilista asignado, que lo
-   * siga ofreciendo activamente (misma validación que CreateAppointment — APT-29)
+   * Recalcula los servicios de la cita y sus precios con el estilista y la lista finales
+   * @description Los servicios que se mantienen conservan su precio guardado, salvo que
+   * haya cambiado el estilista: en ese caso todos toman el precio vigente con el nuevo
+   * estilista, o el precio base si la cita quedó sin estilista. Si hay estilista, se
+   * valida que ofrezca todos los servicios de la lista final.
+   * @param appointment - Cita con el estilista final ya aplicado
+   * @param newServiceIds - Nueva lista de servicios. Sin valor si se mantienen los de la cita.
+   * @param stylistChanged - Si el estilista final es distinto del que tenía la cita
+   * @throws NotFoundError si alguno de los servicios no existe
+   * @throws BusinessRuleError si un servicio nuevo no está activo o el estilista no ofrece alguno
    */
-  private async updateServices(appointment: Appointment, newServiceIds: string[]): Promise<void> {
-    // Verificar que todos los servicios existen y están activos
-    for (const serviceId of newServiceIds) {
+  private async updateServiceLines(
+    appointment: Appointment,
+    newServiceIds: string[] | undefined,
+    stylistChanged: boolean,
+  ): Promise<void> {
+    const serviceIds = newServiceIds ?? appointment.serviceIds;
+
+    // Los servicios de una lista nueva tienen que estar activos; los que la cita ya tenía solo tienen que existir
+    const services = await this.findServices(serviceIds, newServiceIds !== undefined);
+
+    const stylistAssignments = appointment.stylistId
+      ? await this.validateStylistOffersServices(appointment.stylistId, serviceIds)
+      : new Map<string, StylistService>();
+
+    const lines: AppointmentServiceLine[] = [];
+    for (const [serviceId, service] of services) {
+      const storedPrice = stylistChanged ? undefined : appointment.getServicePrice(serviceId);
+      lines.push({
+        serviceId,
+        price:
+          storedPrice ??
+          AppointmentPriceCalculator.priceInCents(service, stylistAssignments.get(serviceId)),
+      });
+    }
+
+    appointment.setServices(lines);
+  }
+
+  /**
+   * Busca los servicios en el orden recibido
+   * @param serviceIds - IDs de los servicios
+   * @param requireActive - Si cada servicio tiene que estar activo
+   * @returns Los servicios indexados por ID, en el mismo orden que serviceIds
+   * @throws NotFoundError si alguno de los servicios no existe
+   * @throws BusinessRuleError si se exige que estén activos y alguno no lo está
+   */
+  private async findServices(
+    serviceIds: string[],
+    requireActive: boolean,
+  ): Promise<Map<string, Service>> {
+    const services = new Map<string, Service>();
+    for (const serviceId of serviceIds) {
       const service = await this.serviceRepository.findById(serviceId);
       if (!service) {
         throw new NotFoundError('Service', serviceId);
       }
-      if (!service.isActive) {
+      if (requireActive && !service.isActive) {
         throw new BusinessRuleError(`Service '${service.name}' is not currently active`);
       }
+      services.set(serviceId, service);
     }
-
-    // Verificar que el estilista (final, ya aplicado el posible cambio) ofrezca los servicios seleccionados
-    if (appointment.stylistId) {
-      await this.validateStylistOffersServices(appointment.stylistId, newServiceIds);
-    }
-
-    // Limpiar servicios actuales y agregar nuevos
-    appointment.serviceIds = [];
-    for (const serviceId of newServiceIds) {
-      appointment.addService(serviceId);
-    }
+    return services;
   }
 
   /**
    * Valida que el estilista tenga asignado cada servicio y lo esté ofreciendo
    * @param stylistId - User.id del estilista
    * @param serviceIds - IDs de los servicios a validar
+   * @returns Las asignaciones del estilista indexadas por ID de servicio
    * @throws BusinessRuleError si el estilista no tiene asignado alguno de los servicios o no lo está ofreciendo
    */
   private async validateStylistOffersServices(
     stylistId: string,
     serviceIds: string[],
-  ): Promise<void> {
+  ): Promise<Map<string, StylistService>> {
+    const assignments = new Map<string, StylistService>();
     for (const serviceId of serviceIds) {
       const assignment = await this.stylistServiceRepository.findByStylistAndService(
         stylistId,
@@ -368,7 +413,9 @@ export class UpdateAppointment {
           'Stylist is not currently offering one of the selected services',
         );
       }
+      assignments.set(serviceId, assignment);
     }
+    return assignments;
   }
 
   /**
