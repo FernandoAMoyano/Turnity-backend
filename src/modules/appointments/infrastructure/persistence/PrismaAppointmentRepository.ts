@@ -3,8 +3,8 @@ import { Appointment } from '../../domain/entities/Appointment';
 import { IAppointmentRepository } from '../../domain/repositories/IAppointmentRepository';
 
 /**
- * Payload de Prisma para una cita con sus servicios asociados incluidos
- * (mismo include usado en todas las consultas de este repositorio)
+ * Payload de Prisma para una cita con sus servicios incluidos, cada uno con su
+ * precio guardado (mismo include usado en todas las consultas de este repositorio)
  */
 type AppointmentWithServices = Prisma.AppointmentGetPayload<{
   include: { services: true };
@@ -66,6 +66,7 @@ export class PrismaAppointmentRepository implements IAppointmentRepository {
    * Guarda una nueva cita en el sistema
    * @param appointment - Entidad de cita a guardar
    * @returns Promise que resuelve con la cita guardada
+   * @throws Error si algún servicio de la cita no tiene precio guardado
    */
   async save(appointment: Appointment): Promise<Appointment> {
     const appointmentData = await this.prisma.appointment.create({
@@ -82,7 +83,7 @@ export class PrismaAppointmentRepository implements IAppointmentRepository {
         createdAt: appointment.createdAt,
         updatedAt: appointment.updatedAt,
         services: {
-          connect: appointment.serviceIds.map((id) => ({ id })),
+          create: appointment.getServiceLines(),
         },
       },
       include: {
@@ -95,8 +96,12 @@ export class PrismaAppointmentRepository implements IAppointmentRepository {
 
   /**
    * Actualiza una cita existente
+   * @description Los servicios y sus precios se reescriben solo si cambiaron en la
+   * entidad, dentro de la misma escritura de la cita. Así las actualizaciones que no
+   * tocan servicios (confirmar, cancelar, reprogramar) no pisan sus precios guardados.
    * @param appointment - Entidad de cita con datos actualizados
    * @returns Promise que resuelve con la cita actualizada
+   * @throws Error si los servicios cambiaron y alguno no tiene precio guardado
    */
   async update(appointment: Appointment): Promise<Appointment> {
     const appointmentData = await this.prisma.appointment.update({
@@ -111,9 +116,14 @@ export class PrismaAppointmentRepository implements IAppointmentRepository {
         cancelledBy: appointment.cancelledBy,
         confirmationNotes: appointment.confirmationNotes,
         updatedAt: appointment.updatedAt,
-        services: {
-          set: appointment.serviceIds.map((id) => ({ id })),
-        },
+        ...(appointment.haveServicesChanged()
+          ? {
+              services: {
+                deleteMany: {},
+                create: appointment.getServiceLines(),
+              },
+            }
+          : {}),
       },
       include: {
         services: true,
@@ -621,14 +631,14 @@ export class PrismaAppointmentRepository implements IAppointmentRepository {
    * @returns Promise que resuelve con true si existe al menos una cita asociada
    * @description Sin filtro de status: a diferencia de una validación de "citas activas",
    * esto también detecta citas COMPLETADAS o CANCELADAS, ya que el hard-delete de un
-   * Service borra en cascada la relación M2M _AppointmentToService y destruiría el
-   * registro histórico de servicios de esas citas (ver F8)
+   * Service borra en cascada los servicios de esas citas, con su precio guardado, y
+   * destruiría su registro histórico
    */
   async existsByServiceId(serviceId: string): Promise<boolean> {
     const count = await this.prisma.appointment.count({
       where: {
         services: {
-          some: { id: serviceId },
+          some: { serviceId },
         },
       },
     });
@@ -651,12 +661,13 @@ export class PrismaAppointmentRepository implements IAppointmentRepository {
       appointmentData.statusId,
       appointmentData.stylistId ?? undefined,
       appointmentData.confirmedAt ?? undefined,
-      appointmentData.services?.map((service) => service.id) || [],
+      appointmentData.services.map((line) => line.serviceId),
       appointmentData.createdAt,
       appointmentData.updatedAt,
       appointmentData.cancellationReason ?? undefined,
       appointmentData.cancelledBy ?? undefined,
       appointmentData.confirmationNotes ?? undefined,
+      Object.fromEntries(appointmentData.services.map((line) => [line.serviceId, line.price])),
     );
   }
 }

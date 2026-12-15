@@ -112,7 +112,7 @@ model Service {
   updatedAt         DateTime      @updatedAt
   categoryId        String
   category          Category      @relation(fields: [categoryId], references: [id])
-  appointments      Appointment[] @relation("AppointmentToService")
+  appointments      AppointmentService[]
   stylistServices StylistService[]
 
 }
@@ -161,7 +161,21 @@ model Appointment {
   schedule    Schedule          @relation(fields: [scheduleId], references: [id])
   status      AppointmentStatus @relation(fields: [statusId], references: [id])
   payments    Payment[]
-  services    Service[]         @relation("AppointmentToService")
+  services    AppointmentService[]
+}
+
+// Servicios de cada cita, con el precio que tenía cada uno al reservar. Queda
+// fijo aunque después cambie el precio del servicio o el del estilista.
+model AppointmentService {
+  appointmentId String
+  serviceId     String
+  price         Int // Precio en centavos guardado al reservar
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  service     Service     @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@id([appointmentId, serviceId])
+  @@index([serviceId])
 }
 
 model Schedule {

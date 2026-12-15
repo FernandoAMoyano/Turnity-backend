@@ -377,7 +377,7 @@ async function main() {
       duration: 45,
       confirmedAt: new Date(),
       services: {
-        connect: [{ id: services[0].id }],
+        create: [{ serviceId: services[0].id, price: services[0].price }],
       },
     },
   });
@@ -396,7 +396,10 @@ async function main() {
       duration: 60,
       confirmedAt: subDays(pastDateAt15, 1),
       services: {
-        connect: [{ id: services[0].id }, { id: services[3].id }],
+        create: [
+          { serviceId: services[0].id, price: services[0].price },
+          { serviceId: services[3].id, price: services[3].price },
+        ],
       },
     },
   });
