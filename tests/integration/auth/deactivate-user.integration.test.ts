@@ -1,6 +1,9 @@
 import request from 'supertest';
 import app from '../../../src/app';
 import { loginAsAdmin } from '../../setup/helpers';
+import { createTestAppointment } from '../../setup/appointments-helpers';
+import { createPricedTestService, deletePricedTestServices } from '../../setup/payments-helpers';
+import { testPrisma } from '../../setup/database';
 import { generateUuid } from '../../../src/shared/utils/uuid';
 
 // Tests de integración para PATCH /auth/users/:id/deactivate (F11)
@@ -123,5 +126,61 @@ describe('Deactivate User Integration Tests (F11)', () => {
 
     expect(secondResponse.status).toBe(422);
     expect(secondResponse.body.success).toBe(false);
+  });
+
+  // Debería cancelar las citas activas de un STYLIST sin tocar sus servicios ni sus precios
+  it('should cancel the active appointments of a STYLIST and keep their services and prices', async () => {
+    const client = await registerClient('deactivate-booked-client');
+    const stylistResponse = await request(app)
+      .post('/api/v1/auth/register')
+      .send({
+        name: 'Deactivate Stylist User',
+        email: `deactivate-stylist-${Date.now()}@example.com`,
+        phone: '+1234567890',
+        password: 'TestPass123!',
+        roleName: 'STYLIST',
+      });
+    expect(stylistResponse.status).toBe(201);
+    const stylistId = stylistResponse.body.data.id;
+
+    const haircutId = await createPricedTestService(2500);
+    const coloringId = await createPricedTestService(6000);
+
+    try {
+      await testPrisma.stylistService.createMany({
+        data: [
+          { stylistId, serviceId: haircutId, customPrice: 2200 },
+          { stylistId, serviceId: coloringId },
+        ],
+      });
+      const appointment = await createTestAppointment({
+        userId: client.id,
+        clientId: client.id,
+        stylistId,
+        serviceIds: [haircutId, coloringId],
+      });
+
+      const response = await request(app)
+        .patch(`/api/v1/auth/users/${stylistId}/deactivate`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.cascadeApplied).toBe(true);
+      expect(response.body.data.cascadeSummary).toEqual({
+        appointmentsCancelled: 1,
+        servicesDeactivated: 2,
+      });
+
+      const stored = await testPrisma.appointment.findUnique({
+        where: { id: appointment.id },
+        include: { status: true, services: true },
+      });
+      expect(stored!.status.name).toBe('CANCELLED');
+      const prices = Object.fromEntries(stored!.services.map((l) => [l.serviceId, l.price]));
+      expect(prices).toEqual({ [haircutId]: 2200, [coloringId]: 6000 });
+    } finally {
+      await testPrisma.appointment.deleteMany({ where: { stylistId } });
+      await deletePricedTestServices([haircutId, coloringId]);
+    }
   });
 });
