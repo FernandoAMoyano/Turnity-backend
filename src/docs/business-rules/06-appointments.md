@@ -1,6 +1,6 @@
 # Citas (Appointments) - Reglas de Negocio
 
-> Última actualización: 2026-06-29 | Versión: 4.0
+> Última actualización: 2026-12-30 | Versión: 4.1
 
 ---
 
@@ -31,6 +31,18 @@ El módulo de citas es el núcleo del sistema. Gestiona las reservas de servicio
 | confirmationNotes | string? | Notas de confirmación (máx 500 caracteres) |
 | createdAt | DateTime | Fecha de creación |
 | updatedAt | DateTime | Última actualización |
+
+### AppointmentService (servicios de la cita)
+
+Cada servicio de una cita se guarda con el precio que tenía al reservar. Una cita guardada tiene siempre el precio de todos sus servicios.
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| appointmentId | UUID | Cita |
+| serviceId | UUID | Servicio. No se repite dentro de una misma cita |
+| price | number | Precio guardado, en centavos (entero mayor o igual a 0) |
+
+> La API no devuelve estos precios: las respuestas de citas incluyen solo `serviceIds`.
 
 ### AppointmentStatus
 
@@ -105,8 +117,10 @@ Todas las rutas de consulta y mutación (ver §3.3) requieren `authenticate` + `
 | Fecha futura | No se pueden crear citas en el pasado (validación solo en `create()`, no en `fromPersistence()`) |
 | Límite futuro | Máximo 6 meses de anticipación |
 | Servicio requerido | Al menos un `serviceId` debe proporcionarse |
+| Servicios sin repetidos | `serviceIds` no puede contener el mismo servicio más de una vez (400) |
 | Servicios activos | Todos los servicios deben tener `isActive = true`. Se lanza `BusinessRuleError` si algún servicio está inactivo |
 | Estilista ofrece servicios | Si se especifica `stylistId`, el estilista debe tener asignado cada servicio (`IStylistServiceRepository.findByStylistAndService`) y estar ofreciéndolo (`isOffering = true`) |
+| Precio guardado | Al reservar se guarda el precio de cada servicio: el precio propio del estilista (`customPrice`) si lo tiene, o el precio base del servicio. Si la cita no tiene estilista, el precio base. Un cambio de precio posterior no modifica lo que cuesta la cita |
 | Cliente válido | El `clientId` del DTO es el `User.id` del cliente. Se almacena directamente en `Appointment.clientId` sin resolución intermedia |
 | Estilista válido | Si se especifica, el `stylistId` (User.id) se valida via `IUserRepository.findByIdWithRole()`, verificando rol STYLIST. El mismo `stylistId` (User.id) se usa directamente para consultar `StylistService`, que también almacena `User.id` |
 | Día laboral | El día debe tener horario efectivo (determinado por `ScheduleAvailabilityService`) |
@@ -162,9 +176,12 @@ Todas las rutas de consulta y mutación (ver §3.3) requieren `authenticate` + `
 | Reprogramar: horario efectivo | Al cambiar `dateTime` y/o `duration`, se revalida contra el horario efectivo del día (`ScheduleAvailabilityService.getEffectiveSchedule`, misma prioridad `Exception > Holiday > Regular` que en creación); se rechaza si el día está cerrado o si la cita queda fuera del horario laboral |
 | Reprogramar: límite diario | Si cambia `dateTime`, se revalida el límite de 3 citas activas por cliente por día sobre la nueva fecha (excluyendo la propia cita que se está reprogramando) |
 | Reprogramar cita confirmada | Si la cita está en estado CONFIRMED y se cambia `dateTime`, se exige `notes` o `reason` en la actualización (`BusinessRuleError` si no se provee ninguno) |
-| Servicios | Se pueden agregar o remover servicios individuales. No se pueden duplicar |
-| Servicios: validación de disponibilidad | Al actualizar los servicios de la cita se revalida que cada servicio esté activo (`isActive = true`) y, si hay estilista asignado, que lo ofrezca activamente (`isOffering = true`) — misma validación que en creación (`CreateAppointment`) |
-| Estilista | Se puede reasignar a otro estilista |
+| Servicios | `serviceIds` reemplaza la lista completa: no se agregan ni se quitan servicios sueltos. No puede estar vacía ni tener repetidos (400) |
+| Servicios: validación de disponibilidad | Si se envía `serviceIds`, todos los servicios de la lista deben estar activos (`isActive = true`), incluidos los que la cita ya tenía. Si hay estilista asignado, debe ofrecerlos todos activamente (`isOffering = true`) |
+| Servicios: precios | Los servicios que se mantienen conservan su precio guardado; los nuevos toman el precio vigente |
+| Estilista: reasignar | Se puede reasignar a otro estilista, que debe ofrecer activamente todos los servicios de la cita. Si no se envía `serviceIds`, los servicios que la cita ya tenía deben existir, pero no hace falta que sigan activos |
+| Estilista: quitar | Enviar `stylistId` en `null` o vacío deja la cita sin estilista. Si no se envía el campo, el estilista no cambia |
+| Estilista: precios | Al cambiar de estilista, todos los servicios toman el precio vigente con el nuevo. Al quitarlo, todos pasan al precio base. Enviar el mismo estilista no cambia los precios |
 
 ---
 
@@ -257,7 +274,7 @@ NO_SHOW (No Se Presentó)
 
 | Código | Significado | Ejemplo |
 |--------|-------------|---------|
-| 400 | Validación | Fecha en el pasado, sin servicios, formato inválido |
+| 400 | Validación | Fecha en el pasado, sin servicios, servicios repetidos, formato inválido |
 | 401 | No autenticado | Token faltante |
 | 403 | Sin permisos | Sin autorización para la acción |
 | 404 | No encontrado | Cita, cliente, estilista o schedule no existe |
@@ -271,10 +288,10 @@ NO_SHOW (No Se Presentó)
 - **Auth**: El `userId` identifica quién creó la cita. Los campos `clientId` y `stylistId` también almacenan `User.id`, lo que permite comparaciones directas de ownership contra el `requesterId` del JWT
 - **Clients**: Cada cita está asociada a un cliente via `clientId` (User.id). No existe una tabla `Client` separada; `Appointment` referencia directamente a `User`
 - **Stylists**: Las citas pueden asignarse a estilistas via `stylistId` (User.id). No existe una tabla `Stylist` separada: el use case valida el rol via `IUserRepository.findByIdWithRole()` y usa el mismo `User.id` directamente para consultar `StylistService`
-- **Services**: Las citas incluyen uno o más servicios (`serviceIds`). Se valida que estén activos (`isActive = true`)
+- **Services**: Las citas incluyen uno o más servicios (`serviceIds`). Se valida que estén activos (`isActive = true`). La tabla `AppointmentService` guarda el precio de cada uno al reservar
 - **Schedules**: Determina disponibilidad de horarios y vincula la cita a un horario (`scheduleId`). Se valida que la cita caiga dentro del horario laboral
 - **Holidays**: Los feriados afectan la disponibilidad de citas. El sistema consulta `ScheduleAvailabilityService` que implementa la prioridad `ScheduleException > Holiday (día cerrado) > Schedule regular`. Al crear un feriado, se cancelan automáticamente las citas activas en esa fecha
-- **Payments**: Las citas pueden tener pagos asociados. Solo se permiten pagos para citas en estado CONFIRMED o COMPLETED
+- **Payments**: Las citas pueden tener pagos asociados. Solo se permiten pagos para citas en estado CONFIRMED o COMPLETED. El checkout con pasarela cobra la suma de los precios guardados en la cita (ver `08-payments.md` §4.6)
 - **Notifications**: Se envían notificaciones sobre citas
 
 ---

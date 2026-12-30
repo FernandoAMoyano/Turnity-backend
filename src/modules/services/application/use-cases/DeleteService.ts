@@ -19,10 +19,11 @@ export class DeleteService {
    * @returns Promise que se resuelve cuando la eliminación es exitosa
    * @throws NotFoundError si el servicio no existe
    * @throws BusinessRuleError si el servicio tiene citas asociadas (activas o históricas)
-   * @description El hard-delete borra en cascada la relación M2M _AppointmentToService,
-   * por lo que se bloquea si existe CUALQUIER cita asociada (no solo activas) para no
-   * destruir el registro histórico de servicios de citas ya completadas/canceladas.
-   * Para retirar un servicio con historial, usar PATCH /services/:id/deactivate (F8).
+   * @description El hard-delete borra en cascada las líneas de AppointmentService (el servicio
+   * y el precio guardado de cada cita), por lo que se bloquea si existe CUALQUIER cita
+   * asociada (no solo activas) para no destruir el registro histórico de servicios y
+   * precios de citas ya completadas/canceladas.
+   * Para retirar un servicio con historial, usar PATCH /services/:id/deactivate.
    */
   async execute(id: string): Promise<void> {
     const exists = await this.serviceRepository.existsById(id);
