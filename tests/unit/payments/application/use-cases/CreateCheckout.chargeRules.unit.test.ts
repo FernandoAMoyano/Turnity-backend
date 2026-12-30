@@ -1,12 +1,9 @@
 import { CreateCheckout } from '../../../../../src/modules/payments/application/use-cases/CreateCheckout';
 import { AppointmentChargeGuard } from '../../../../../src/modules/payments/application/services/AppointmentChargeGuard';
 import { IGatewayAwarePaymentRepository } from '../../../../../src/modules/payments/domain/repositories/IPaymentGatewayLookup';
+import { Appointment } from '../../../../../src/modules/appointments/domain/entities/Appointment';
 import { IAppointmentRepository } from '../../../../../src/modules/appointments/domain/repositories/IAppointmentRepository';
 import { IAppointmentStatusRepository } from '../../../../../src/modules/appointments/domain/repositories/IAppointmentStatusRepository';
-import { IServiceRepository } from '../../../../../src/modules/services/domain/repositories/IServiceRepository';
-import { IStylistServiceRepository } from '../../../../../src/modules/services/domain/repositories/IStylistServiceRepository';
-import { Service } from '../../../../../src/modules/services/domain/entities/Service';
-import { StylistService } from '../../../../../src/modules/services/domain/entities/StylistService';
 import { PaymentGatewayError } from '../../../../../src/modules/payments/domain/gateways/PaymentGatewayError';
 import { FakePaymentGateway } from '../../fakes/FakePaymentGateway';
 import {
@@ -16,7 +13,6 @@ import {
   PaymentMethodEnum,
   PaymentProviderEnum,
 } from '../../../../../src/modules/payments/domain/entities/Payment';
-import { NotFoundError } from '../../../../../src/shared/exceptions/NotFoundError';
 import { BusinessRuleError } from '../../../../../src/shared/exceptions/BusinessRuleError';
 import { ConflictError } from '../../../../../src/shared/exceptions/ConflictError';
 
@@ -25,42 +21,53 @@ describe('CreateCheckout Use Case - Reglas de cobro', () => {
   let mockPaymentRepository: jest.Mocked<IGatewayAwarePaymentRepository>;
   let mockAppointmentRepository: jest.Mocked<IAppointmentRepository>;
   let mockAppointmentStatusRepository: jest.Mocked<IAppointmentStatusRepository>;
-  let mockServiceRepository: jest.Mocked<IServiceRepository>;
-  let mockStylistServiceRepository: jest.Mocked<IStylistServiceRepository>;
   let fakeGateway: FakePaymentGateway;
 
   const appointmentId = '123e4567-e89b-12d3-a456-426614174001';
   const statusId = '123e4567-e89b-12d3-a456-426614174002';
   const stylistId = '123e4567-e89b-12d3-a456-426614174010';
-  const categoryId = '123e4567-e89b-12d3-a456-426614174020';
+  const clientId = '123e4567-e89b-12d3-a456-426614174011';
+  const scheduleId = '123e4567-e89b-12d3-a456-426614174020';
   const adminId = '123e4567-e89b-12d3-a456-426614174099';
 
-  const haircut = new Service(
-    '123e4567-e89b-12d3-a456-426614174031',
-    categoryId,
-    'Corte',
-    'Corte de pelo',
-    30,
-    0,
-    2500,
-  );
-  const coloring = new Service(
-    '123e4567-e89b-12d3-a456-426614174032',
-    categoryId,
-    'Color',
-    'Coloración completa',
-    90,
-    0,
-    6000,
-  );
+  const haircutId = '123e4567-e89b-12d3-a456-426614174031';
+  const coloringId = '123e4567-e89b-12d3-a456-426614174032';
 
-  const baseAppointment = {
-    id: appointmentId,
-    statusId,
-    stylistId,
-    clientId: '123e4567-e89b-12d3-a456-426614174011',
-    userId: '123e4567-e89b-12d3-a456-426614174011',
-    serviceIds: [haircut.id, coloring.id],
+  /**
+   * Cita con corte y color, con los precios guardados en centavos
+   */
+  const bookedAppointment = (
+    overrides: {
+      stylistId?: string;
+      serviceIds?: string[];
+      servicePrices?: Record<string, number>;
+    } = {},
+  ): Appointment => {
+    const booking = {
+      stylistId,
+      serviceIds: [haircutId, coloringId],
+      servicePrices: { [haircutId]: 2500, [coloringId]: 6000 },
+      ...overrides,
+    };
+
+    return Appointment.fromPersistence(
+      appointmentId,
+      new Date('2026-01-15T10:00:00.000Z'),
+      120,
+      clientId,
+      clientId,
+      scheduleId,
+      statusId,
+      booking.stylistId,
+      undefined,
+      booking.serviceIds,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      booking.servicePrices,
+    );
   };
 
   const dto = { appointmentId };
@@ -110,44 +117,14 @@ describe('CreateCheckout Use Case - Reglas de cobro', () => {
       findById: jest.fn(),
     } as unknown as jest.Mocked<IAppointmentStatusRepository>;
 
-    mockServiceRepository = {
-      findById: jest.fn(),
-      findByName: jest.fn(),
-      findAll: jest.fn(),
-      findActive: jest.fn(),
-      findByCategory: jest.fn(),
-      findActiveByCategoryId: jest.fn(),
-      save: jest.fn(),
-      update: jest.fn(),
-      delete: jest.fn(),
-      existsById: jest.fn(),
-      existsByName: jest.fn(),
-    };
-
-    mockStylistServiceRepository = {
-      findByStylistAndService: jest.fn(),
-      findByStylist: jest.fn(),
-      findByService: jest.fn(),
-      findActiveOfferings: jest.fn(),
-      findStylistsOfferingService: jest.fn(),
-      save: jest.fn(),
-      update: jest.fn(),
-      delete: jest.fn(),
-      existsAssignment: jest.fn(),
-    };
-
     fakeGateway = new FakePaymentGateway();
 
-    mockAppointmentRepository.findById.mockResolvedValue(baseAppointment as any);
+    mockAppointmentRepository.findById.mockResolvedValue(bookedAppointment());
     mockAppointmentStatusRepository.findById.mockResolvedValue({
       id: statusId,
       name: 'CONFIRMED',
       description: '',
     } as any);
-    mockServiceRepository.findById.mockImplementation(
-      async (id: string) => [haircut, coloring].find((service) => service.id === id) ?? null,
-    );
-    mockStylistServiceRepository.findByStylist.mockResolvedValue([]);
     mockPaymentRepository.findByAppointmentId.mockResolvedValue([]);
     mockPaymentRepository.findByIdempotencyKey.mockResolvedValue(null);
     mockPaymentRepository.save.mockImplementation(async (payment: Payment) => payment);
@@ -158,15 +135,13 @@ describe('CreateCheckout Use Case - Reglas de cobro', () => {
       mockAppointmentRepository,
       mockAppointmentStatusRepository,
       fakeGateway,
-      mockServiceRepository,
-      mockStylistServiceRepository,
       new AppointmentChargeGuard(mockPaymentRepository, fakeGateway),
     );
   });
 
   describe('Monto calculado por el servidor', () => {
-    // Debería cobrar la suma de los precios base convertida a la unidad monetaria base
-    it('should charge the sum of the base prices in the base currency unit', async () => {
+    // Debería cobrar la suma de los precios guardados convertida a la unidad monetaria base
+    it('should charge the sum of the stored prices in the base currency unit', async () => {
       const result = await createCheckout.execute(dto, adminId, 'ADMIN');
 
       expect(fakeGateway.createCheckoutCalls[0].amount).toBe(85);
@@ -174,37 +149,34 @@ describe('CreateCheckout Use Case - Reglas de cobro', () => {
       expect(result.dto.amount).toBe(85);
     });
 
-    // Debería usar el precio propio del estilista de la cita
-    it('should use the custom price of the appointment stylist', async () => {
-      mockStylistServiceRepository.findByStylist.mockResolvedValue([
-        new StylistService(stylistId, coloring.id, 7000),
-      ]);
+    // Debería cobrar el precio propio del estilista que se guardó al reservar
+    it('should charge the stylist custom price stored when booking', async () => {
+      mockAppointmentRepository.findById.mockResolvedValue(
+        bookedAppointment({ servicePrices: { [haircutId]: 2500, [coloringId]: 7000 } }),
+      );
 
       const result = await createCheckout.execute(dto, adminId, 'ADMIN');
 
-      expect(mockStylistServiceRepository.findByStylist).toHaveBeenCalledWith(stylistId);
+      expect(fakeGateway.createCheckoutCalls[0].amount).toBe(95);
       expect(result.dto.amount).toBe(95);
     });
 
-    // Debería usar los precios base sin consultar asignaciones si la cita no tiene estilista
-    it('should use the base prices without looking up assignments when there is no stylist', async () => {
-      mockAppointmentRepository.findById.mockResolvedValue({
-        ...baseAppointment,
-        stylistId: undefined,
-      } as any);
+    // Debería cobrar los precios guardados aunque la cita no tenga estilista
+    it('should charge the stored prices when the appointment has no stylist', async () => {
+      mockAppointmentRepository.findById.mockResolvedValue(
+        bookedAppointment({ stylistId: undefined }),
+      );
 
       const result = await createCheckout.execute(dto, adminId, 'ADMIN');
 
-      expect(mockStylistServiceRepository.findByStylist).not.toHaveBeenCalled();
       expect(result.dto.amount).toBe(85);
     });
 
     // Debería lanzar BusinessRuleError si la cita no tiene servicios que cobrar
     it('should throw BusinessRuleError when the appointment has no services to charge', async () => {
-      mockAppointmentRepository.findById.mockResolvedValue({
-        ...baseAppointment,
-        serviceIds: [],
-      } as any);
+      mockAppointmentRepository.findById.mockResolvedValue(
+        bookedAppointment({ serviceIds: [], servicePrices: {} }),
+      );
 
       await expect(createCheckout.execute(dto, adminId, 'ADMIN')).rejects.toThrow(
         BusinessRuleError,
@@ -213,12 +185,17 @@ describe('CreateCheckout Use Case - Reglas de cobro', () => {
       expect(fakeGateway.createCheckoutCalls).toHaveLength(0);
     });
 
-    // Debería lanzar NotFoundError si uno de los servicios de la cita no existe
-    it('should throw NotFoundError when one of the appointment services does not exist', async () => {
-      mockServiceRepository.findById.mockResolvedValueOnce(haircut).mockResolvedValueOnce(null);
+    // Debería fallar sin guardar el pago si a un servicio de la cita le falta el precio guardado
+    it('should fail without saving a payment when a service has no stored price', async () => {
+      mockAppointmentRepository.findById.mockResolvedValue(
+        bookedAppointment({ servicePrices: { [haircutId]: 2500 } }),
+      );
 
-      await expect(createCheckout.execute(dto, adminId, 'ADMIN')).rejects.toThrow(NotFoundError);
+      await expect(createCheckout.execute(dto, adminId, 'ADMIN')).rejects.toThrow(
+        `Appointment ${appointmentId} has no stored price for service ${coloringId}`,
+      );
       expect(mockPaymentRepository.save).not.toHaveBeenCalled();
+      expect(fakeGateway.createCheckoutCalls).toHaveLength(0);
     });
 
     // Debería guardar y devolver el vencimiento informado por la pasarela

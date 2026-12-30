@@ -1,11 +1,9 @@
 import { CreateCheckout } from '../../../../../src/modules/payments/application/use-cases/CreateCheckout';
 import { AppointmentChargeGuard } from '../../../../../src/modules/payments/application/services/AppointmentChargeGuard';
 import { IGatewayAwarePaymentRepository } from '../../../../../src/modules/payments/domain/repositories/IPaymentGatewayLookup';
+import { Appointment } from '../../../../../src/modules/appointments/domain/entities/Appointment';
 import { IAppointmentRepository } from '../../../../../src/modules/appointments/domain/repositories/IAppointmentRepository';
 import { IAppointmentStatusRepository } from '../../../../../src/modules/appointments/domain/repositories/IAppointmentStatusRepository';
-import { IServiceRepository } from '../../../../../src/modules/services/domain/repositories/IServiceRepository';
-import { IStylistServiceRepository } from '../../../../../src/modules/services/domain/repositories/IStylistServiceRepository';
-import { Service } from '../../../../../src/modules/services/domain/entities/Service';
 import { FakePaymentGateway } from '../../fakes/FakePaymentGateway';
 import {
   Payment,
@@ -20,8 +18,6 @@ describe('CreateCheckout Use Case - Idempotency-Key rules', () => {
   let mockPaymentRepository: jest.Mocked<IGatewayAwarePaymentRepository>;
   let mockAppointmentRepository: jest.Mocked<IAppointmentRepository>;
   let mockAppointmentStatusRepository: jest.Mocked<IAppointmentStatusRepository>;
-  let mockServiceRepository: jest.Mocked<IServiceRepository>;
-  let mockStylistServiceRepository: jest.Mocked<IStylistServiceRepository>;
   let fakeGateway: FakePaymentGateway;
 
   const validAppointmentId = '123e4567-e89b-12d3-a456-426614174001';
@@ -33,24 +29,27 @@ describe('CreateCheckout Use Case - Idempotency-Key rules', () => {
   const adminId = '123e4567-e89b-12d3-a456-426614174099';
   const repeatedKey = '123e4567-e89b-12d3-a456-426614174777';
 
-  const mockService = new Service(
-    '123e4567-e89b-12d3-a456-426614174020',
-    '123e4567-e89b-12d3-a456-426614174021',
-    'Corte',
-    'Corte de pelo',
-    30,
-    0,
-    150050,
-  );
+  const validServiceId = '123e4567-e89b-12d3-a456-426614174020';
+  const validScheduleId = '123e4567-e89b-12d3-a456-426614174021';
 
-  const mockAppointment = {
-    id: validAppointmentId,
-    statusId: validStatusId,
-    stylistId: validStylistId,
-    clientId: validClientId,
-    userId: validUserId,
-    serviceIds: [mockService.id],
-  };
+  const mockAppointment = Appointment.fromPersistence(
+    validAppointmentId,
+    new Date('2026-01-15T10:00:00.000Z'),
+    30,
+    validUserId,
+    validClientId,
+    validScheduleId,
+    validStatusId,
+    validStylistId,
+    undefined,
+    [validServiceId],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { [validServiceId]: 150050 },
+  );
 
   const mockConfirmedStatus = { id: validStatusId, name: 'CONFIRMED', description: '' };
 
@@ -114,37 +113,9 @@ describe('CreateCheckout Use Case - Idempotency-Key rules', () => {
       findById: jest.fn(),
     } as unknown as jest.Mocked<IAppointmentStatusRepository>;
 
-    mockServiceRepository = {
-      findById: jest.fn(),
-      findByName: jest.fn(),
-      findAll: jest.fn(),
-      findActive: jest.fn(),
-      findByCategory: jest.fn(),
-      findActiveByCategoryId: jest.fn(),
-      save: jest.fn(),
-      update: jest.fn(),
-      delete: jest.fn(),
-      existsById: jest.fn(),
-      existsByName: jest.fn(),
-    };
-
-    mockStylistServiceRepository = {
-      findByStylistAndService: jest.fn(),
-      findByStylist: jest.fn(),
-      findByService: jest.fn(),
-      findActiveOfferings: jest.fn(),
-      findStylistsOfferingService: jest.fn(),
-      save: jest.fn(),
-      update: jest.fn(),
-      delete: jest.fn(),
-      existsAssignment: jest.fn(),
-    };
-
     fakeGateway = new FakePaymentGateway();
 
-    mockServiceRepository.findById.mockResolvedValue(mockService);
-    mockStylistServiceRepository.findByStylist.mockResolvedValue([]);
-    mockAppointmentRepository.findById.mockResolvedValue(mockAppointment as any);
+    mockAppointmentRepository.findById.mockResolvedValue(mockAppointment);
     mockAppointmentStatusRepository.findById.mockResolvedValue(mockConfirmedStatus as any);
     mockPaymentRepository.findByAppointmentId.mockResolvedValue([]);
     mockPaymentRepository.findByIdempotencyKey.mockResolvedValue(null);
@@ -156,8 +127,6 @@ describe('CreateCheckout Use Case - Idempotency-Key rules', () => {
       mockAppointmentRepository,
       mockAppointmentStatusRepository,
       fakeGateway,
-      mockServiceRepository,
-      mockStylistServiceRepository,
       new AppointmentChargeGuard(mockPaymentRepository, fakeGateway),
     );
   });

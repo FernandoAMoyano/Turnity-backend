@@ -20,18 +20,4 @@ export class AppointmentPriceCalculator {
   static priceInCents(service: Service, stylistAssignment?: StylistService | null): number {
     return stylistAssignment ? stylistAssignment.getEffectivePrice(service.price) : service.price;
   }
-
-  /**
-   * Calcula el total de la cita
-   * @param services - Servicios incluidos en la cita
-   * @param stylistAssignments - Asignaciones del estilista de la cita a esos
-   * servicios. Vacío si la cita no tiene estilista o si no hay asignaciones.
-   * @returns El total en centavos, la misma unidad en que se guardan los precios
-   */
-  static totalInCents(services: Service[], stylistAssignments: StylistService[]): number {
-    return services.reduce((total, service) => {
-      const assignment = stylistAssignments.find((item) => item.serviceId === service.id);
-      return total + AppointmentPriceCalculator.priceInCents(service, assignment);
-    }, 0);
-  }
 }

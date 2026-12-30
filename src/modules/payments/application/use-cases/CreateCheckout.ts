@@ -3,13 +3,9 @@ import { centsToAmount } from '../../../../shared/utils/money';
 import { Payment, PaymentProviderEnum } from '../../domain/entities/Payment';
 import { IGatewayAwarePaymentRepository } from '../../domain/repositories/IPaymentGatewayLookup';
 import { IPaymentGateway } from '../../domain/gateways/IPaymentGateway';
-import { AppointmentPriceCalculator } from '../../../appointments/domain/services/AppointmentPriceCalculator';
 import { Appointment } from '../../../appointments/domain/entities/Appointment';
 import { IAppointmentRepository } from '../../../appointments/domain/repositories/IAppointmentRepository';
 import { IAppointmentStatusRepository } from '../../../appointments/domain/repositories/IAppointmentStatusRepository';
-import { Service } from '../../../services/domain/entities/Service';
-import { IServiceRepository } from '../../../services/domain/repositories/IServiceRepository';
-import { IStylistServiceRepository } from '../../../services/domain/repositories/IStylistServiceRepository';
 import { CreateCheckoutDto } from '../dto/request/CreateCheckoutDto';
 import { CheckoutResponseDto } from '../dto/response/CheckoutResponseDto';
 import { translateGatewayFailure } from '../errors/translateGatewayFailure';
@@ -46,8 +42,8 @@ const CHECKOUT_BEING_CREATED_MESSAGE =
  * `Idempotency-Key`) un `Payment` PENDING respaldado por la pasarela, y
  * devuelve la URL de checkout hospedado a la que redirigir al pagador.
  *
- * El monto lo calcula el servidor a partir de los servicios de la cita, al
- * precio del estilista asignado si tiene uno propio. Nunca sale del pedido.
+ * El monto es la suma de los precios guardados al reservar la cita, aunque los
+ * precios vigentes hayan cambiado después. Nunca sale del pedido.
  *
  * Una cita se cobra una sola vez: no se abre un checkout si la cita ya tiene un
  * pago completado, manual o de pasarela, ni si tiene otro checkout de pasarela
@@ -69,8 +65,6 @@ export class CreateCheckout {
     private appointmentRepository: IAppointmentRepository,
     private appointmentStatusRepository: IAppointmentStatusRepository,
     private paymentGateway: IPaymentGateway,
-    private serviceRepository: IServiceRepository,
-    private stylistServiceRepository: IStylistServiceRepository,
     private chargeGuard: AppointmentChargeGuard,
   ) {}
 
@@ -82,7 +76,7 @@ export class CreateCheckout {
    * @returns El checkout creado (o el ya existente, si `idempotencyKey`
    * coincide con uno anterior) más un flag `created` que el controller usa
    * para elegir 201 vs 200
-   * @throws NotFoundError si la cita o alguno de sus servicios no existe
+   * @throws NotFoundError si la cita no existe
    * @throws ForbiddenError si el usuario no tiene permisos sobre la cita
    * @throws BusinessRuleError si la cita no está en un estado válido para
    * pagar o no tiene servicios que cobrar, o si la `idempotencyKey` ya se usó
@@ -286,7 +280,6 @@ export class CreateCheckout {
    * base antes de que la pasarela (o un webhook adelantado) pueda
    * referenciarlo.
    * @throws ConflictError si la cita ya está pagada o ya tiene un checkout abierto
-   * @throws NotFoundError si alguno de los servicios de la cita no existe
    * @throws BusinessRuleError si la cita no tiene servicios que cobrar
    * @throws AppError con status 502 si la pasarela falla al revisar un checkout vencido
    */
@@ -299,7 +292,7 @@ export class CreateCheckout {
       CHECKOUT_CONFLICT_MESSAGES,
     );
 
-    const amount = await this.calculateAmount(appointment);
+    const amount = this.calculateAmount(appointment);
 
     const payment = Payment.createForGateway(
       generateUuid(),
@@ -313,28 +306,14 @@ export class CreateCheckout {
   }
 
   /**
-   * Calcula el monto a cobrar a partir de los servicios de la cita
-   * @description Usa los precios vigentes al momento del checkout. Los precios
-   * se guardan en centavos y el pago se expresa en la unidad monetaria base.
+   * Calcula el monto a cobrar a partir de los precios guardados en la cita
+   * @description Los precios se guardan en centavos y el pago se expresa en la
+   * unidad monetaria base.
    * @returns El monto en la unidad monetaria base
-   * @throws NotFoundError si alguno de los servicios de la cita no existe
    * @throws BusinessRuleError si la cita no tiene servicios que cobrar
    */
-  private async calculateAmount(appointment: Appointment): Promise<number> {
-    const services: Service[] = [];
-    for (const serviceId of appointment.serviceIds) {
-      const service = await this.serviceRepository.findById(serviceId);
-      if (!service) {
-        throw new NotFoundError('Service', serviceId);
-      }
-      services.push(service);
-    }
-
-    const stylistAssignments = appointment.stylistId
-      ? await this.stylistServiceRepository.findByStylist(appointment.stylistId)
-      : [];
-
-    const totalInCents = AppointmentPriceCalculator.totalInCents(services, stylistAssignments);
+  private calculateAmount(appointment: Appointment): number {
+    const totalInCents = appointment.getBookedTotalInCents();
     if (totalInCents <= 0) {
       throw new BusinessRuleError(
         'Cannot create a checkout for an appointment without services to charge',
