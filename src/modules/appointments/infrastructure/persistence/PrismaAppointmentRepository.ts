@@ -110,7 +110,8 @@ export class PrismaAppointmentRepository implements IAppointmentRepository {
         dateTime: appointment.dateTime,
         duration: appointment.duration,
         statusId: appointment.statusId,
-        stylistId: appointment.stylistId,
+        // Prisma ignora los campos undefined: sin el null, quitar el estilista no se guardaría
+        stylistId: appointment.stylistId ?? null,
         confirmedAt: appointment.confirmedAt,
         cancellationReason: appointment.cancellationReason,
         cancelledBy: appointment.cancelledBy,
