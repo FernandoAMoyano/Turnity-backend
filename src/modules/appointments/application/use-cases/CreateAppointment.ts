@@ -16,6 +16,17 @@ import {
   EffectiveSchedule,
 } from '../../domain/services/ScheduleAvailabilityService';
 import { BusinessRuleError } from '../../../../shared/exceptions/BusinessRuleError';
+import { Service } from '../../../services/domain/entities/Service';
+import { StylistService } from '../../../services/domain/entities/StylistService';
+import { AppointmentPriceCalculator } from '../../domain/services/AppointmentPriceCalculator';
+
+/**
+ * Servicios de la cita y asignaciones del estilista, ya validados, por ID de servicio
+ */
+interface BookedServicesData {
+  services: Map<string, Service>;
+  stylistAssignments: Map<string, StylistService>;
+}
 
 /**
  * Caso de uso para crear una nueva cita en el sistema
@@ -89,7 +100,7 @@ export class CreateAppointment {
     await this.validateBasicData(createDto, userId);
 
     // 2. Validar que todas las entidades relacionadas existen
-    await this.validateRelatedEntities(createDto);
+    const bookedServices = await this.validateRelatedEntities(createDto);
 
     // 3. Calcular duración total si no se proporciona
     const totalDuration = await this.calculateTotalDuration(createDto);
@@ -121,7 +132,10 @@ export class CreateAppointment {
     // 10. Obtener estado inicial (pendiente)
     const pendingStatus = await this.getPendingStatus();
 
-    // 11. Crear la entidad de cita
+    // 11. Calcular el precio de cada servicio, que queda guardado con la reserva
+    const servicePrices = this.calculateServicePrices(bookedServices);
+
+    // 12. Crear la entidad de cita
     const appointment = Appointment.create(
       new Date(createDto.dateTime),
       totalDuration,
@@ -131,12 +145,13 @@ export class CreateAppointment {
       pendingStatus.id,
       createDto.stylistId,
       createDto.serviceIds,
+      servicePrices,
     );
 
-    // 12. Guardar en repositorio
+    // 13. Guardar en repositorio
     const savedAppointment = await this.appointmentRepository.save(appointment);
 
-    // 13. Mapear a DTO de respuesta
+    // 14. Mapear a DTO de respuesta
     return this.mapToAppointmentDto(savedAppointment);
   }
 
@@ -163,6 +178,10 @@ export class CreateAppointment {
       throw new ValidationError('At least one service must be selected');
     }
 
+    if (new Set(createDto.serviceIds).size !== createDto.serviceIds.length) {
+      throw new ValidationError('Service IDs must not contain duplicates');
+    }
+
     // Validar formato de fecha
     const appointmentDate = new Date(createDto.dateTime);
     if (isNaN(appointmentDate.getTime())) {
@@ -185,10 +204,16 @@ export class CreateAppointment {
   /**
    * Valida que todas las entidades relacionadas existen
    * @param createDto - Datos de la cita
+   * @returns Los servicios de la cita y las asignaciones del estilista, para calcular los precios
    * @throws NotFoundError si alguna entidad no existe
    * @throws BusinessRuleError si un servicio está inactivo o el estilista no lo ofrece
    */
-  private async validateRelatedEntities(createDto: CreateAppointmentDto): Promise<void> {
+  private async validateRelatedEntities(
+    createDto: CreateAppointmentDto,
+  ): Promise<BookedServicesData> {
+    const services = new Map<string, Service>();
+    const stylistAssignments = new Map<string, StylistService>();
+
     // Validar que el cliente existe y tiene rol CLIENT
     // Cierra el gap historico: a diferencia de stylistId, clientId nunca se validaba
     // en la capa de aplicacion (solo la FK de Prisma a nivel de base de datos)
@@ -209,6 +234,7 @@ export class CreateAppointment {
       if (!service.isActive) {
         throw new BusinessRuleError(`Service '${service.name}' is not currently active`);
       }
+      services.set(serviceId, service);
     }
 
     // Validar que el estilista ofrezca los servicios seleccionados (si se especifica estilista)
@@ -225,10 +251,29 @@ export class CreateAppointment {
         if (!assignment.isOffering) {
           throw new BusinessRuleError('Stylist is not currently offering one of the selected services');
         }
+        stylistAssignments.set(serviceId, assignment);
       }
     }
 
-    return;
+    return { services, stylistAssignments };
+  }
+
+  /**
+   * Calcula el precio de cada servicio de la cita, que se guarda con la reserva
+   * @description Precio propio del estilista de la cita si lo tiene, y si no el precio
+   * base del servicio. Un cambio de precio posterior no modifica lo que cuesta la cita.
+   * @param bookedServices - Servicios y asignaciones del estilista ya validados
+   * @returns El precio en centavos de cada servicio, por ID de servicio
+   */
+  private calculateServicePrices(bookedServices: BookedServicesData): Record<string, number> {
+    const servicePrices: Record<string, number> = {};
+    for (const [serviceId, service] of bookedServices.services) {
+      servicePrices[serviceId] = AppointmentPriceCalculator.priceInCents(
+        service,
+        bookedServices.stylistAssignments.get(serviceId),
+      );
+    }
+    return servicePrices;
   }
 
   /**

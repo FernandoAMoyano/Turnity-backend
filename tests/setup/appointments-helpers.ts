@@ -102,6 +102,35 @@ async function getOrCreateBaseData() {
 }
 
 /**
+ * Calcula el precio guardado de cada servicio de una cita de prueba
+ * @description Usa el precio propio del estilista de la cita si tiene una asignación
+ * al servicio, y si no el precio base del servicio.
+ * @param stylistId - User.id del estilista de la cita, si tiene
+ * @param serviceIds - IDs de los servicios de la cita
+ * @returns Una línea por servicio, con su precio en centavos
+ * @throws Error si alguno de los servicios no existe
+ */
+async function calculateTestServiceLines(
+  stylistId: string | null | undefined,
+  serviceIds: string[],
+): Promise<Array<{ serviceId: string; price: number }>> {
+  const lines: Array<{ serviceId: string; price: number }> = [];
+  for (const serviceId of serviceIds) {
+    const service = await testPrisma.service.findUnique({ where: { id: serviceId } });
+    if (!service) {
+      throw new Error(`Service ${serviceId} not found for the test appointment`);
+    }
+    const assignment = stylistId
+      ? await testPrisma.stylistService.findUnique({
+          where: { stylistId_serviceId: { stylistId, serviceId } },
+        })
+      : null;
+    lines.push({ serviceId, price: assignment?.customPrice ?? service.price });
+  }
+  return lines;
+}
+
+/**
  * Crea un appointment de prueba con datos válidos para testing
  * @param overrides - Propiedades opcionales para sobrescribir los valores por defecto
  * @returns Promise que resuelve con el appointment creado en la base de datos
@@ -128,11 +157,16 @@ export async function createTestAppointment(overrides: Partial<any> = {}): Promi
     statusId,
     stylistId: stylistId,
     confirmedAt: null,
-    serviceIds: [] as string[], // IDs de Service a conectar vía la relación M2M
+    serviceIds: [] as string[], // IDs de los servicios de la cita, que se guardan con su precio
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides
   };
+
+  const serviceLines = await calculateTestServiceLines(
+    appointmentData.stylistId,
+    appointmentData.serviceIds,
+  );
 
   const createdAppointment = await testPrisma.appointment.create({
     data: {
@@ -147,9 +181,7 @@ export async function createTestAppointment(overrides: Partial<any> = {}): Promi
       confirmedAt: appointmentData.confirmedAt,
       createdAt: appointmentData.createdAt,
       updatedAt: appointmentData.updatedAt,
-      ...(appointmentData.serviceIds.length > 0
-        ? { services: { connect: appointmentData.serviceIds.map((id) => ({ id })) } }
-        : {}),
+      ...(serviceLines.length > 0 ? { services: { create: serviceLines } } : {}),
     }
   });
 

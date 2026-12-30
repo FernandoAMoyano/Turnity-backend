@@ -1,6 +1,6 @@
 import request from 'supertest';
 import app from '../../../src/app';
-import { loginAsAdmin } from '../../setup/helpers';
+import { createTestStylist, loginAsAdmin } from '../../setup/helpers';
 import { createConfirmedTestAppointment } from '../../setup/appointments-helpers';
 import { createPricedTestService, deletePricedTestServices } from '../../setup/payments-helpers';
 import { testPrisma } from '../../setup/database';
@@ -64,8 +64,8 @@ describe('Payments Integration Tests - Reglas de cobro del checkout', () => {
     expect(Number(payments[0].amount)).toBe(85);
   });
 
-  // Debería cobrar el precio propio del estilista de la cita
-  it('should charge the custom price of the appointment stylist', async () => {
+  // Debería cobrar el precio guardado aunque el estilista tenga un precio propio después de la reserva
+  it('should charge the stored price even if the stylist gets a custom price after booking', async () => {
     const appointment = await createAppointment();
     await testPrisma.stylistService.create({
       data: { stylistId: appointment.stylistId!, serviceId: coloringId, customPrice: 7000 },
@@ -77,11 +77,57 @@ describe('Payments Integration Tests - Reglas de cobro del checkout', () => {
       const payments = await testPrisma.payment.findMany({
         where: { appointmentId: appointment.id },
       });
-      expect(Number(payments[0].amount)).toBe(95);
+      expect(Number(payments[0].amount)).toBe(85);
     } finally {
       await testPrisma.stylistService.deleteMany({
         where: { stylistId: appointment.stylistId!, serviceId: coloringId },
       });
+    }
+  });
+
+  // Debería cobrar el precio guardado aunque el precio base cambie después de la reserva
+  it('should charge the stored price even if the base price changes after booking', async () => {
+    const serviceId = await createPricedTestService(4000);
+
+    try {
+      const appointment = await createAppointment({ serviceIds: [serviceId] });
+      await testPrisma.service.update({ where: { id: serviceId }, data: { price: 9000 } });
+
+      await postCheckout({ appointmentId: appointment.id });
+
+      const payments = await testPrisma.payment.findMany({
+        where: { appointmentId: appointment.id },
+      });
+      expect(payments).toHaveLength(1);
+      expect(Number(payments[0].amount)).toBe(40);
+    } finally {
+      await deletePricedTestServices([serviceId]);
+    }
+  });
+
+  // Debería cobrar el precio propio guardado al reservar aunque cambie después
+  it('should charge the custom price stored when booking even if it changes later', async () => {
+    const { userId: stylistId } = await createTestStylist();
+    await testPrisma.stylistService.create({
+      data: { stylistId, serviceId: coloringId, customPrice: 7000 },
+    });
+
+    try {
+      const appointment = await createAppointment({ stylistId });
+      await testPrisma.stylistService.update({
+        where: { stylistId_serviceId: { stylistId, serviceId: coloringId } },
+        data: { customPrice: 9000 },
+      });
+
+      await postCheckout({ appointmentId: appointment.id });
+
+      const payments = await testPrisma.payment.findMany({
+        where: { appointmentId: appointment.id },
+      });
+      expect(payments).toHaveLength(1);
+      expect(Number(payments[0].amount)).toBe(95);
+    } finally {
+      await testPrisma.stylistService.deleteMany({ where: { stylistId, serviceId: coloringId } });
     }
   });
 

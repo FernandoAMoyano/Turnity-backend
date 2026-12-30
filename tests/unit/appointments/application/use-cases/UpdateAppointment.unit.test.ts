@@ -11,6 +11,7 @@ import {
   AppointmentStatusEnum,
 } from '../../../../../src/modules/appointments/domain/entities/AppointmentStatus';
 import { Service } from '../../../../../src/modules/services/domain/entities/Service';
+import { StylistService } from '../../../../../src/modules/services/domain/entities/StylistService';
 import { UpdateAppointmentDto } from '../../../../../src/modules/appointments/application/dto/request/UpdateAppointmentDto';
 import { ValidationError } from '../../../../../src/shared/exceptions/ValidationError';
 import { NotFoundError } from '../../../../../src/shared/exceptions/NotFoundError';
@@ -204,7 +205,9 @@ describe('UpdateAppointment Use Case', () => {
 
     // Mock de IStylistServiceRepository: por defecto el estilista ofrece cualquier servicio (APT-29)
     mockStylistServiceRepository = {
-      findByStylistAndService: jest.fn().mockResolvedValue({ isOffering: true }),
+      findByStylistAndService: jest
+        .fn()
+        .mockResolvedValue(new StylistService(validStylistId, validServiceId1, null, true)),
       findByStylist: jest.fn(),
       findByService: jest.fn(),
       findActiveOfferings: jest.fn(),

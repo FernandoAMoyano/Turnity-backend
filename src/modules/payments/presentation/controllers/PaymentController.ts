@@ -83,13 +83,13 @@ export class PaymentController {
    * @route POST /payments/checkout
    * @param req - Request autenticado con `appointmentId` y `description?` en
    * el body y `Idempotency-Key` opcional en headers. El monto lo calcula el
-   * servidor.
+   * servidor: es la suma de los precios guardados en la cita.
    * @param res - Response de Express
    * @returns Promise con el checkout creado (o el ya existente, ante un
    * reintento con la misma `Idempotency-Key`)
    * @responseStatus 201 - Checkout creado
    * @responseStatus 200 - `Idempotency-Key` ya usada: se devuelve el checkout existente
-   * @throws NotFoundError si la cita o alguno de sus servicios no existe
+   * @throws NotFoundError si la cita no existe
    * @throws ForbiddenError si el usuario no tiene permisos sobre la cita
    * @throws BusinessRuleError si la cita no está en un estado válido para pagar,
    * si no tiene servicios que cobrar o si la pasarela no está configurada

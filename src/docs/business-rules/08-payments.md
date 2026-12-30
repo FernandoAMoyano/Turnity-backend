@@ -1,6 +1,6 @@
 # Pagos - Reglas de Negocio
 
-> Última actualización: 2026-06-27 | Versión: 3.0
+> Última actualización: 2026-12-30 | Versión: 3.1
 
 ---
 
@@ -117,6 +117,15 @@ El módulo de pagos gestiona el procesamiento de cobros asociados a las citas. S
 | Monto positivo | El nuevo monto debe ser mayor a 0 | 400 |
 | Solo Admin | Solo administradores pueden actualizar montos | 403 |
 
+### 4.6 Checkout con pasarela: monto
+
+| Regla | Descripción | Código HTTP |
+|-------|-------------|-------------|
+| Monto calculado por el servidor | Es la suma de los precios guardados en la cita (ver `06-appointments.md` §4.1 y §4.5), convertida de centavos a la unidad monetaria base | - |
+| Precio guardado, no el vigente | Un cambio de precio posterior a la reserva no modifica el monto | - |
+| `amount` ignorado | Un `amount` enviado en el body no tiene efecto. La respuesta devuelve el monto calculado | - |
+| Sin servicios que cobrar | Si la cita no tiene servicios, o la suma de sus precios es 0, no se crea el pago | 422 |
+
 ---
 
 ## 5. Transiciones de Estado
@@ -143,6 +152,7 @@ FAILED (Cancelado/Fallido)
 | Método | Endpoint | Descripción | Permisos |
 |--------|----------|-------------|----------|
 | POST | /api/v1/payments | Crear pago | Admin, Stylist |
+| POST | /api/v1/payments/checkout | Abrir un checkout con la pasarela, por el monto guardado en la cita | Admin, Stylist (dueño), Client (dueño) |
 | GET | /api/v1/payments | Listar pagos (paginado) | Admin |
 | GET | /api/v1/payments/statistics | Obtener estadísticas | Admin |
 | GET | /api/v1/payments/appointment/:id | Pagos de una cita | Admin, Stylist (dueño), Client (dueño) |
@@ -209,7 +219,7 @@ FAILED (Cancelado/Fallido)
 
 | Decisión | Descripción |
 |----------|-------------|
-| Monto independiente (ISSUE-08, ISSUE-24) | El `amount` del pago es definido por el operador (Admin o Stylist) y no se valida automáticamente contra los precios de los servicios de la cita. Esto permite flexibilidad para descuentos, propinas, pagos parciales y ajustes manuales |
+| Monto independiente (ISSUE-08, ISSUE-24) | Vale solo para el camino manual (`POST /payments`); el monto del checkout con pasarela lo calcula el servidor (§4.6). El `amount` del pago es definido por el operador (Admin o Stylist) y no se valida automáticamente contra los precios de los servicios de la cita. Esto permite flexibilidad para descuentos, propinas, pagos parciales y ajustes manuales |
 | Unidad monetaria (ISSUE-08) | El `amount` se expresa en la unidad monetaria base (ej: pesos), a diferencia de los precios de servicios que se almacenan en centavos. La conversión es responsabilidad del consumidor de la API |
 | Múltiples pagos por cita | Se permiten múltiples pagos para la misma cita sin restricción de unicidad, permitiendo pagos parciales y split payments |
 | Estados permitidos | Solo CONFIRMED y COMPLETED permiten pagos: CONFIRMED = prepago antes del servicio, COMPLETED = cobro posterior al servicio |

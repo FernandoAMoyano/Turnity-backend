@@ -1174,6 +1174,8 @@ paths:
     post:
       tags: [Appointments]
       summary: Crear nueva cita
+      description: |
+        Reserva una cita y guarda con ella el precio de cada servicio: el precio propio del estilista asignado si lo tiene, o el precio base del servicio. Es el precio que después cobra el checkout, aunque el precio vigente cambie.
       requestBody:
         required: true
         content:
@@ -1198,6 +1200,7 @@ paths:
                   items:
                     type: string
                   example: ["123e4567-e89b-12d3-a456-426614174000"]
+                  description: "IDs de los servicios de la cita, sin repetidos"
                 duration:
                   type: integer
                   example: 60
@@ -1209,7 +1212,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
         '400':
-          $ref: '#/components/responses/Error400'
+          description: Datos inválidos, por ejemplo un servicio repetido en `serviceIds`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: "Validation failed: serviceIds: Service IDs must not contain duplicates"
+                code: "VALIDATION_ERROR"
         '401':
           $ref: '#/components/responses/Error401'
         '409':
@@ -1420,6 +1431,14 @@ paths:
     put:
       tags: [Appointments]
       summary: Actualizar cita
+      description: |
+        Actualiza solo los campos enviados.
+
+        Los precios guardados al reservar cambian así:
+        - Si cambia `serviceIds`, los servicios que se mantienen conservan su precio y los nuevos toman el vigente. La lista enviada reemplaza a la anterior.
+        - Si cambia el estilista, todos los servicios toman el precio vigente con el nuevo estilista, que tiene que ofrecerlos todos.
+        - Si se quita el estilista, todos los servicios pasan a su precio base.
+        - En cualquier otro caso, los precios no cambian.
       parameters:
         - name: id
           in: path
@@ -1440,13 +1459,15 @@ paths:
                   example: "2025-12-22T10:00:00.000Z"
                 stylistId:
                   type: string
+                  nullable: true
                   example: "123e4567-e89b-12d3-a456-426614174000"
-                  description: "ID del estilista asignado (User.id de un usuario con rol STYLIST, opcional)"
+                  description: "ID del nuevo estilista (User.id de un usuario con rol STYLIST). Con null o una cadena vacía se quita el estilista de la cita. Si no se envía, el estilista no cambia."
                 serviceIds:
                   type: array
                   items:
                     type: string
                   example: ["123e4567-e89b-12d3-a456-426614174000"]
+                  description: "Lista completa de los servicios de la cita, sin repetidos. Reemplaza a la anterior."
                 duration:
                   type: integer
                   example: 60
@@ -1458,7 +1479,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
         '400':
-          $ref: '#/components/responses/Error400'
+          description: Datos inválidos, por ejemplo un servicio repetido en `serviceIds`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: "Validation failed: serviceIds: Service IDs must not contain duplicates"
+                code: "VALIDATION_ERROR"
         '401':
           $ref: '#/components/responses/Error401'
         '403':
@@ -1722,7 +1751,7 @@ paths:
       description: |
         Crea un pago PENDING respaldado por la pasarela y devuelve la URL de checkout hospedado a la que redirigir al pagador. El checkout solo ofrece tarjeta (crédito, débito o prepaga) y dinero en cuenta: no acepta pagos en efectivo.
 
-        El monto lo calcula el servidor a partir de los servicios de la cita, al precio propio del estilista asignado si lo tiene. Un `amount` enviado en el body se ignora.
+        El monto lo calcula el servidor: es la suma de los precios de los servicios guardados en la cita al reservarla o modificarla, aunque los precios vigentes hayan cambiado después. Un `amount` enviado en el body se ignora.
 
         Una cita se cobra una sola vez: no se abre un checkout si ya tiene un pago completado, manual o de pasarela, ni si tiene otro checkout de pasarela abierto. Un checkout vencido deja de bloquear recién después de confirmar con la pasarela que nadie lo pagó.
 
@@ -1797,7 +1826,7 @@ paths:
         '403':
           $ref: '#/components/responses/Error403'
         '404':
-          description: La cita o alguno de sus servicios no existe
+          description: La cita no existe
           content:
             application/json:
               schema:
@@ -3682,7 +3711,7 @@ components:
           type: number
           format: float
           example: 85.00
-          description: "Monto a cobrar, calculado por el servidor a partir de los servicios de la cita"
+          description: "Monto a cobrar: la suma de los precios de los servicios guardados en la cita"
         checkoutUrl:
           type: string
           format: uri
