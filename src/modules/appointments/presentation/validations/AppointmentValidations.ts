@@ -6,13 +6,28 @@ import { body, param, query } from 'express-validator';
  */
 export class AppointmentValidations {
   /**
+   * Rechaza una lista de servicios con IDs repetidos
+   * @description Un valor que no es un array se deja pasar: ya lo informa la regla
+   * `isArray`, que corre antes en la misma cadena.
+   * @param serviceIds - Valor recibido en el campo serviceIds
+   * @returns true si la lista no tiene repetidos
+   * @throws Error si algún ID está repetido
+   */
+  private static rejectDuplicateServiceIds(serviceIds: unknown): boolean {
+    if (Array.isArray(serviceIds) && new Set(serviceIds).size !== serviceIds.length) {
+      throw new Error('Service IDs must not contain duplicates');
+    }
+    return true;
+  }
+
+  /**
    * Validaciones para crear una nueva cita
    * @description Valida todos los campos requeridos con reglas de negocio específicas
    * @rules
    * - dateTime: fecha ISO válida en el futuro
    * - clientId: UUID válido requerido
    * - stylistId: UUID válido opcional
-   * - serviceIds: array de UUIDs válidos, mínimo 1
+   * - serviceIds: array de UUIDs válidos, mínimo 1, sin repetidos
    * - duration: entero positivo opcional en minutos
    */
   static createAppointment = [
@@ -44,7 +59,8 @@ export class AppointmentValidations {
 
     body('serviceIds')
       .isArray({ min: 1 })
-      .withMessage('At least one service must be selected'),
+      .withMessage('At least one service must be selected')
+      .custom(AppointmentValidations.rejectDuplicateServiceIds),
 
     body('serviceIds.*').isUUID().withMessage('All service IDs must be valid UUIDs'),
 
@@ -117,7 +133,8 @@ export class AppointmentValidations {
     body('serviceIds')
       .optional()
       .isArray({ min: 1 })
-      .withMessage('At least one service must be selected'),
+      .withMessage('At least one service must be selected')
+      .custom(AppointmentValidations.rejectDuplicateServiceIds),
 
     body('serviceIds.*').isUUID().withMessage('All service IDs must be valid UUIDs'),
 
